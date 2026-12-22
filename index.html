@@ -1,14 +1,804 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="it">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Simulatore mano 5 servi</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulatore Mano Robotica PLA (5 Servi) — Web Serial</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Font Inter -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <!-- Classic global Three.js & OrbitControls (reliable inside sandboxed iframes) -->
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 35%, #1c2433 0%, #0d1015 72%);
+      color: #eef2f6;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+
+    #canvas-container {
+      width: 100%;
+      height: 100%;
+      position: relative;
+    }
+
+    /* Custom scrollbar per il pannello laterale */
+    .glass-panel::-webkit-scrollbar { width: 5px; }
+    .glass-panel::-webkit-scrollbar-track { background: transparent; }
+    .glass-panel::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.18);
+      border-radius: 9999px;
+    }
+
+    /* Glassmorphism panel */
+    .glass-panel {
+      background: rgba(18, 23, 32, 0.84);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    }
+
+    /* Custom range slider */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.16);
+      outline: none;
+      cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: #4f9cf9;
+      border: 2px solid #ffffff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+      transition: transform 0.12s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: #4f9cf9;
+      border: 2px solid #ffffff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+    }
+
+    .status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #e74c3c;
+      box-shadow: 0 0 8px rgba(231, 76, 60, 0.7);
+      display: inline-block;
+      transition: all 0.2s ease;
+    }
+    .status-dot.connected {
+      background: #2ecc71;
+      box-shadow: 0 0 10px rgba(46, 204, 113, 0.8);
+    }
+
+    .wp-item.active {
+      border-color: rgba(79, 156, 249, 0.85);
+      background: rgba(79, 156, 249, 0.16);
+    }
+  </style>
 </head>
 <body>
-  <main>
-    <h1>Simulatore mano 5 servi</h1>
-    <p>Sostituisci questo file index.html con la tua pagina.</p>
-  </main>
+  <!-- Contenitore WebGL 3D -->
+  <div id="canvas-container"></div>
+
+  <!-- Pannello di controllo laterale in vetro scuro (glassmorphism) -->
+  <aside class="glass-panel fixed top-4 left-4 w-[calc(100vw-2rem)] sm:w-[345px] max-h-[calc(100vh-2rem)] overflow-y-auto rounded-2xl p-4 z-10 flex flex-col gap-3">
+    <div>
+      <h1 class="text-base font-bold tracking-tight text-white">Mano Robotica PLA (5 Servi)</h1>
+      <p class="text-[11px] text-slate-400">Modello a tendini • Squadrette sincronizzate • Web Serial</p>
+    </div>
+
+    <!-- 1. Sezione Hardware USB (Web Serial API) -->
+    <section class="border-t border-white/10 pt-3">
+      <div class="flex items-center justify-between text-[11px] uppercase tracking-wider text-slate-400 mb-2">
+        <span class="flex items-center gap-2">
+          <span id="status-dot" class="status-dot"></span>
+          Hardware USB
+        </span>
+        <span id="status-text" class="normal-case text-[10px] font-medium text-slate-300">Disconnesso</span>
+      </div>
+      <div class="flex gap-2">
+        <button id="btn-connect" class="flex-1 bg-blue-500 hover:bg-blue-400 active:scale-[0.98] text-slate-950 font-semibold text-xs py-2 px-3 rounded-lg transition">
+          Connetti USB
+        </button>
+        <button id="btn-reset-cam" class="bg-white/10 hover:bg-white/15 active:scale-[0.98] border border-white/10 text-white font-semibold text-xs py-2 px-3 rounded-lg transition">
+          Reset Camera
+        </button>
+      </div>
+      <div id="serial-log" class="mt-2 font-mono text-[10px] text-blue-200 bg-black/40 border border-white/10 rounded-lg px-2.5 py-1.5 truncate">
+        Protocollo: T,I,M,R,P\n (0–180°)
+      </div>
+    </section>
+
+    <!-- 2. Pose Rapide -->
+    <section class="border-t border-white/10 pt-3">
+      <div class="text-[11px] uppercase tracking-wider text-slate-400 mb-2">Pose Rapide</div>
+      <div class="grid grid-cols-3 gap-1.5">
+        <button data-pose="open" class="pose-btn bg-white/10 hover:bg-white/20 border border-white/10 text-white text-[11px] font-semibold py-1.5 px-2 rounded-lg transition">Aperta</button>
+        <button data-pose="relaxed" class="pose-btn bg-white/10 hover:bg-white/20 border border-white/10 text-white text-[11px] font-semibold py-1.5 px-2 rounded-lg transition">Rilassata</button>
+        <button data-pose="fist" class="pose-btn bg-white/10 hover:bg-white/20 border border-white/10 text-white text-[11px] font-semibold py-1.5 px-2 rounded-lg transition">Pugno</button>
+        <button data-pose="pinch" class="pose-btn bg-white/10 hover:bg-white/20 border border-white/10 text-white text-[11px] font-semibold py-1.5 px-2 rounded-lg transition">Pinza</button>
+        <button data-pose="point" class="pose-btn bg-white/10 hover:bg-white/20 border border-white/10 text-white text-[11px] font-semibold py-1.5 px-2 rounded-lg transition">Indica</button>
+        <button data-pose="peace" class="pose-btn bg-white/10 hover:bg-white/20 border border-white/10 text-white text-[11px] font-semibold py-1.5 px-2 rounded-lg transition">Vittoria</button>
+      </div>
+    </section>
+
+    <!-- 3. 5 Slider Interattivi -->
+    <section class="border-t border-white/10 pt-3">
+      <div class="flex items-center justify-between text-[11px] uppercase tracking-wider text-slate-400 mb-2.5">
+        <span>Canali Servomotori</span>
+        <span class="normal-case text-[10px]">0° – 180°</span>
+      </div>
+      <div id="main-controls" class="flex flex-col gap-2.5"></div>
+    </section>
+
+    <!-- 4. Waypoint e Sequenza -->
+    <section class="border-t border-white/10 pt-3">
+      <div class="flex items-center justify-between text-[11px] uppercase tracking-wider text-slate-400 mb-2">
+        <span>Waypoint &amp; Sequenza</span>
+        <span id="wp-count" class="normal-case text-[10px] text-slate-300">0 salvati</span>
+      </div>
+      <div class="flex gap-1.5">
+        <button id="btn-add-wp" class="flex-1 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-300 text-[11px] font-semibold py-1.5 px-2 rounded-lg transition">+ Salva Posa</button>
+        <button id="btn-play-wp" class="bg-blue-500 hover:bg-blue-400 text-slate-950 text-[11px] font-semibold py-1.5 px-3 rounded-lg transition">Play</button>
+        <button id="btn-clear-wp" class="bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-300 text-[11px] font-semibold py-1.5 px-2.5 rounded-lg transition">Svuota</button>
+      </div>
+
+      <div class="mt-2.5">
+        <div class="flex items-center justify-between text-xs mb-1">
+          <label for="speed-range" class="text-slate-300 text-[11px] font-medium">Durata transizione</label>
+          <span class="text-[11px] text-slate-400"><span id="speed-val">0.9</span> s</span>
+        </div>
+        <input type="range" id="speed-range" min="0.2" max="3.0" step="0.1" value="0.9" />
+      </div>
+
+      <div id="waypoints-list" class="mt-2.5 max-h-36 overflow-y-auto flex flex-col gap-1.5 pr-1"></div>
+    </section>
+  </aside>
+
+  <!-- Notifica / Toast custom (sostituisce alert) -->
+  <div id="toast-box" class="fixed top-4 right-4 z-50 hidden bg-slate-900/95 border border-white/15 text-slate-100 text-xs px-4 py-2.5 rounded-xl shadow-2xl max-w-xs"></div>
+
+  <!-- Suggerimento controlli camera in basso a destra -->
+  <div class="fixed bottom-3.5 right-4 bg-slate-950/75 border border-white/10 rounded-xl px-3 py-1.5 text-[11px] text-slate-400 backdrop-blur-md pointer-events-none hidden sm:block">
+    Tasto sx: Ruota • Rotella: Zoom • Tasto dx: Pan
+  </div>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      // Helper per notifiche non bloccanti al posto di alert()
+      let toastTimer = null;
+      function showToast(msg) {
+        const box = document.getElementById('toast-box');
+        if (!box) return;
+        box.textContent = msg;
+        box.classList.remove('hidden');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => box.classList.add('hidden'), 3500);
+      }
+
+      // Colori dei tendini per ciascun dito
+      const fingerColors = {
+        thumb:  '#ff6b6b', // Rosso
+        index:  '#4dabf7', // Blu
+        middle: '#51cf66', // Verde
+        ring:   '#fcc419', // Giallo
+        pinky:  '#cc5de8'  // Viola
+      };
+
+      // Stato condiviso dei 5 servi (0° = aperta, 180° = chiusa)
+      const state = { thumb: 20, index: 25, middle: 32, ring: 40, pinky: 48 };
+
+      const presets = {
+        open:    { thumb: 0,   index: 0,   middle: 0,   ring: 0,   pinky: 0 },
+        relaxed: { thumb: 20,  index: 25,  middle: 32,  ring: 40,  pinky: 48 },
+        fist:    { thumb: 150, index: 175, middle: 178, ring: 180, pinky: 180 },
+        pinch:   { thumb: 120, index: 118, middle: 22,  ring: 18,  pinky: 16 },
+        point:   { thumb: 140, index: 0,   middle: 175, ring: 178, pinky: 180 },
+        peace:   { thumb: 140, index: 0,   middle: 0,   ring: 175, pinky: 178 }
+      };
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      // Callback di aggiornamento 3D (assegnata dopo init WebGL)
+      let applyPose3D = () => {};
+      let resetCamera3D = () => {};
+
+      // =========================================================================
+      // 1. UI CONTROLLI (POPOLATI IMMEDIATAMENTE E INDIPENDENTEMENTE DA WEBGL)
+      // =========================================================================
+      const specs = [
+        { key: 'thumb',  label: 'Pollice (Servo 1)' },
+        { key: 'index',  label: 'Indice (Servo 2)' },
+        { key: 'middle', label: 'Medio (Servo 3)' },
+        { key: 'ring',   label: 'Anulare (Servo 4)' },
+        { key: 'pinky',  label: 'Mignolo (Servo 5)' }
+      ];
+
+      const inputsMap = {};
+      const controlsContainer = document.getElementById('main-controls');
+
+      specs.forEach(({ key, label }) => {
+        const group = document.createElement('div');
+        group.className = 'flex flex-col gap-1';
+
+        const header = document.createElement('div');
+        header.className = 'flex items-center justify-between text-xs';
+
+        const lbl = document.createElement('label');
+        lbl.className = 'font-medium text-slate-200 flex items-center gap-2';
+        lbl.innerHTML = `<span class="w-2.5 h-2.5 rounded-full inline-block" style="background:${fingerColors[key]}; box-shadow:0 0 6px ${fingerColors[key]}80"></span>${label}`;
+
+        const valWrap = document.createElement('div');
+        valWrap.className = 'flex items-center gap-1';
+
+        const num = document.createElement('input');
+        num.type = 'number';
+        num.min = 0;
+        num.max = 180;
+        num.value = state[key];
+        num.className = 'w-12 bg-black/40 border border-white/15 text-white rounded-md px-1.5 py-0.5 text-[11px] text-right focus:outline-none focus:border-blue-400';
+
+        const unit = document.createElement('span');
+        unit.className = 'text-[11px] text-slate-400';
+        unit.textContent = '°';
+
+        valWrap.append(num, unit);
+        header.append(lbl, valWrap);
+
+        const range = document.createElement('input');
+        range.type = 'range';
+        range.min = 0;
+        range.max = 180;
+        range.value = state[key];
+
+        const onChange = (val) => {
+          const clamped = clamp(parseFloat(val) || 0, 0, 180);
+          state[key] = clamped;
+          range.value = clamped;
+          num.value = Math.round(clamped);
+          applyPose3D();
+          scheduleSerialSend();
+        };
+
+        range.addEventListener('input', (e) => onChange(e.target.value));
+        num.addEventListener('input', (e) => onChange(e.target.value));
+
+        group.append(header, range);
+        controlsContainer.appendChild(group);
+        inputsMap[key] = { range, num };
+      });
+
+      function syncUI() {
+        Object.keys(inputsMap).forEach((k) => {
+          inputsMap[k].range.value = state[k];
+          inputsMap[k].num.value = Math.round(state[k]);
+        });
+        applyPose3D();
+      }
+
+      document.querySelectorAll('[data-pose]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const p = presets[btn.dataset.pose];
+          if (p) animateToPose(p, 0.5);
+        });
+      });
+
+      document.getElementById('btn-reset-cam').addEventListener('click', () => {
+        resetCamera3D();
+      });
+
+      // =========================================================================
+      // 2. WAYPOINT E SEQUENZA (INTERPOLAZIONE SMOOTHSTEP IN LOOP)
+      // =========================================================================
+      let waypoints = [];
+      let isPlaying = false;
+      let activeTween = null;
+      let currentWpIdx = -1;
+
+      const speedRange = document.getElementById('speed-range');
+      const speedVal = document.getElementById('speed-val');
+      speedRange.addEventListener('input', () => {
+        speedVal.textContent = parseFloat(speedRange.value).toFixed(1);
+      });
+
+      function renderWaypoints() {
+        const list = document.getElementById('waypoints-list');
+        document.getElementById('wp-count').textContent = `${waypoints.length} salvati`;
+        list.innerHTML = '';
+
+        waypoints.forEach((wp, idx) => {
+          const item = document.createElement('div');
+          item.className = 'wp-item bg-white/5 border border-white/10 rounded-lg px-2.5 py-1.5 flex items-center justify-between text-[11px]' + (idx === currentWpIdx ? ' active' : '');
+
+          const info = document.createElement('div');
+          info.innerHTML = `<div class="font-semibold text-white">WP ${idx + 1}</div>
+            <div class="text-[10px] text-slate-400">T:${Math.round(wp.thumb)} I:${Math.round(wp.index)} M:${Math.round(wp.middle)} R:${Math.round(wp.ring)} P:${Math.round(wp.pinky)}</div>`;
+
+          const actions = document.createElement('div');
+          actions.className = 'flex items-center gap-1';
+
+          const goBtn = document.createElement('button');
+          goBtn.className = 'bg-white/10 hover:bg-white/20 text-white text-[10px] font-semibold px-2 py-1 rounded-md transition';
+          goBtn.textContent = 'Vai';
+          goBtn.onclick = () => animateToPose(wp, parseFloat(speedRange.value));
+
+          const delBtn = document.createElement('button');
+          delBtn.className = 'bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 text-[11px] font-bold px-2 py-0.5 rounded-md transition';
+          delBtn.textContent = '×';
+          delBtn.onclick = () => {
+            waypoints.splice(idx, 1);
+            if (currentWpIdx >= waypoints.length) currentWpIdx = -1;
+            renderWaypoints();
+          };
+
+          actions.append(goBtn, delBtn);
+          item.append(info, actions);
+          list.appendChild(item);
+        });
+      }
+
+      document.getElementById('btn-add-wp').addEventListener('click', () => {
+        waypoints.push({ ...state });
+        renderWaypoints();
+      });
+
+      document.getElementById('btn-clear-wp').addEventListener('click', () => {
+        waypoints = [];
+        isPlaying = false;
+        currentWpIdx = -1;
+        activeTween = null;
+        document.getElementById('btn-play-wp').textContent = 'Play';
+        renderWaypoints();
+      });
+
+      function animateToPose(target, durationSec, onComplete) {
+        const startState = { ...state };
+        const startTime = performance.now();
+        activeTween = {
+          update(now) {
+            const t = Math.min((now - startTime) / (durationSec * 1000), 1);
+            const ease = t * t * (3 - 2 * t);
+            Object.keys(state).forEach((k) => {
+              if (target[k] !== undefined) {
+                state[k] = startState[k] + (target[k] - startState[k]) * ease;
+              }
+            });
+            syncUI();
+            scheduleSerialSend();
+            if (t >= 1) {
+              activeTween = null;
+              if (onComplete) onComplete();
+            }
+          }
+        };
+      }
+
+      function playNextWaypoint() {
+        if (!isPlaying || waypoints.length === 0) return;
+        currentWpIdx = (currentWpIdx + 1) % waypoints.length;
+        renderWaypoints();
+        animateToPose(waypoints[currentWpIdx], parseFloat(speedRange.value), () => {
+          if (isPlaying) setTimeout(playNextWaypoint, 200);
+        });
+      }
+
+      document.getElementById('btn-play-wp').addEventListener('click', () => {
+        if (waypoints.length === 0) {
+          showToast('Salva almeno un waypoint prima di avviare la sequenza.');
+          return;
+        }
+        isPlaying = !isPlaying;
+        document.getElementById('btn-play-wp').textContent = isPlaying ? 'Stop' : 'Play';
+        if (isPlaying) playNextWaypoint();
+        else activeTween = null;
+      });
+
+      // Fallback loop nel caso WebGL non sia disponibile
+      function tweenTick(now) {
+        if (activeTween) activeTween.update(now);
+        requestAnimationFrame(tweenTick);
+      }
+
+      // =========================================================================
+      // 3. WEB SERIAL API (115200 bps, PROTOCOLLO T,I,M,R,P\n)
+      // =========================================================================
+      let port = null;
+      let writer = null;
+      let lastSerialSend = 0;
+
+      const statusDot = document.getElementById('status-dot');
+      const statusText = document.getElementById('status-text');
+      const serialLog = document.getElementById('serial-log');
+      const btnConnect = document.getElementById('btn-connect');
+
+      btnConnect.addEventListener('click', async () => {
+        if (port) {
+          try {
+            if (writer) { writer.releaseLock(); writer = null; }
+            await port.close();
+          } catch (_) {}
+          port = null;
+          statusDot.classList.remove('connected');
+          statusText.textContent = 'Disconnesso';
+          btnConnect.textContent = 'Connetti USB';
+          return;
+        }
+
+        if (!('serial' in navigator)) {
+          showToast('Web Serial API non supportata in questo browser. Usa Chrome o Edge.');
+          return;
+        }
+
+        try {
+          port = await navigator.serial.requestPort();
+          await port.open({ baudRate: 115200 });
+          writer = port.writable.getWriter();
+          statusDot.classList.add('connected');
+          statusText.textContent = 'Connesso';
+          btnConnect.textContent = 'Disconnetti';
+          scheduleSerialSend();
+          readSerialLoop();
+        } catch (err) {
+          serialLog.textContent = 'Errore: ' + err.message;
+        }
+      });
+
+      async function scheduleSerialSend() {
+        if (!writer) return;
+        const now = performance.now();
+        if (now - lastSerialSend < 40) return;
+        lastSerialSend = now;
+        const msg = `${Math.round(state.thumb)},${Math.round(state.index)},${Math.round(state.middle)},${Math.round(state.ring)},${Math.round(state.pinky)}\n`;
+        serialLog.textContent = 'TX → ' + msg.trim();
+        try {
+          await writer.write(new TextEncoder().encode(msg));
+        } catch (err) {
+          serialLog.textContent = 'TX Err: ' + err.message;
+        }
+      }
+
+      async function readSerialLoop() {
+        const decoder = new TextDecoderStream();
+        port.readable.pipeTo(decoder.writable);
+        const reader = decoder.readable.getReader();
+        let buffer = '';
+        try {
+          while (port && port.readable) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += value;
+            const lines = buffer.split('\n');
+            buffer = lines.pop();
+            for (const line of lines) {
+              const clean = line.trim();
+              if (!clean) continue;
+              serialLog.textContent = 'RX ← ' + clean;
+              const parts = clean.split(',').map(Number);
+              if (parts.length === 5 && parts.every((n) => !Number.isNaN(n))) {
+                ['thumb', 'index', 'middle', 'ring', 'pinky'].forEach((k, i) => {
+                  state[k] = clamp(parts[i], 0, 180);
+                });
+                syncUI();
+              }
+            }
+          }
+        } catch (_) {}
+        finally {
+          reader.releaseLock();
+        }
+      }
+
+      // =========================================================================
+      // 4. INIZIALIZZAZIONE 3D (THREE.JS GLOBAL + TRY/CATCH SICURO)
+      // =========================================================================
+      try {
+        if (typeof THREE === 'undefined') {
+          throw new Error('Libreria Three.js non caricata.');
+        }
+
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+
+        const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 100);
+        const defaultCamPos = new THREE.Vector3(1.65, 1.85, 4.55);
+        camera.position.copy(defaultCamPos);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        container.appendChild(renderer.domElement);
+
+        let controls = null;
+        if (typeof THREE.OrbitControls !== 'undefined') {
+          controls = new THREE.OrbitControls(camera, renderer.domElement);
+          controls.enableDamping = true;
+          controls.dampingFactor = 0.07;
+          controls.target.set(0, 0.55, 0);
+          controls.minDistance = 1.4;
+          controls.maxDistance = 10;
+          controls.update();
+        }
+
+        resetCamera3D = () => {
+          camera.position.copy(defaultCamPos);
+          if (controls) {
+            controls.target.set(0, 0.55, 0);
+            controls.update();
+          }
+        };
+
+        // Illuminazione da studio
+        const hemiLight = new THREE.HemisphereLight(0xe4eeff, 0x262930, 0.9);
+        scene.add(hemiLight);
+
+        const keyLight = new THREE.DirectionalLight(0xffffff, 1.55);
+        keyLight.position.set(3.2, 5.2, 4.2);
+        keyLight.castShadow = true;
+        keyLight.shadow.mapSize.set(1024, 1024);
+        keyLight.shadow.bias = -0.0005;
+        scene.add(keyLight);
+
+        const fillLight = new THREE.DirectionalLight(0x8cb8ff, 0.65);
+        fillLight.position.set(-3.2, 2.2, 2.0);
+        scene.add(fillLight);
+
+        const rimLight = new THREE.DirectionalLight(0xffffff, 0.7);
+        rimLight.position.set(0, 2.8, -3.6);
+        scene.add(rimLight);
+
+        // Griglia di riferimento a terra
+        const grid = new THREE.GridHelper(12, 24, 0x3b4558, 0x232a36);
+        grid.position.y = -1.15;
+        scene.add(grid);
+
+        const floor = new THREE.Mesh(
+          new THREE.CircleGeometry(6, 64),
+          new THREE.MeshStandardMaterial({ color: 0x131720, roughness: 0.92, metalness: 0.04 })
+        );
+        floor.rotation.x = -Math.PI / 2;
+        floor.position.y = -1.155;
+        floor.receiveShadow = true;
+        scene.add(floor);
+
+        // Materiali hardware
+        const plaWhite = new THREE.MeshStandardMaterial({ color: 0xeef1f6, roughness: 0.40, metalness: 0.04 });
+        const plaFrame = new THREE.MeshStandardMaterial({ color: 0xd3dae5, roughness: 0.48, metalness: 0.06 });
+        const jointPin = new THREE.MeshStandardMaterial({ color: 0x323a48, roughness: 0.30, metalness: 0.78 });
+        const servoBody = new THREE.MeshStandardMaterial({ color: 0x1e56a0, roughness: 0.38, metalness: 0.16 });
+        const servoHornMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.28, metalness: 0.05 });
+
+        // Radice mano
+        const handRoot = new THREE.Group();
+        handRoot.position.y = -1.15;
+        scene.add(handRoot);
+
+        // Avambraccio / telaio in PLA bianco-grigio
+        const forearmBase = new THREE.Mesh(new THREE.BoxGeometry(1.22, 1.34, 0.34), plaFrame);
+        forearmBase.position.set(0, 0.67, -0.06);
+        forearmBase.castShadow = true;
+        forearmBase.receiveShadow = true;
+        handRoot.add(forearmBase);
+
+        const wristCollar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.12, 0.28), plaFrame);
+        wristCollar.position.set(0, 1.35, -0.02);
+        wristCollar.castShadow = true;
+        handRoot.add(wristCollar);
+
+        // Palmo in PLA bianco
+        const palm = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.78, 0.24), plaWhite);
+        palm.position.set(0, 1.74, 0);
+        palm.castShadow = true;
+        palm.receiveShadow = true;
+        handRoot.add(palm);
+
+        function createMechanicalPhalanx(w, h, d) {
+          const g = new THREE.Group();
+          const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), plaWhite);
+          body.position.y = h / 2;
+          body.castShadow = true;
+          body.receiveShadow = true;
+          g.add(body);
+
+          const pin = new THREE.Mesh(new THREE.CylinderGeometry(d * 0.34, d * 0.34, w * 1.22, 18), jointPin);
+          pin.rotation.z = Math.PI / 2;
+          pin.castShadow = true;
+          g.add(pin);
+          return g;
+        }
+
+        function buildFinger({ key, x, y, z, splayZ, w, l1, l2, l3, d }) {
+          const root = new THREE.Group();
+          root.position.set(x, y, z);
+          root.rotation.z = splayZ;
+          handRoot.add(root);
+
+          const mcp = new THREE.Group();
+          root.add(mcp);
+          mcp.add(createMechanicalPhalanx(w, l1, d));
+
+          const pip = new THREE.Group();
+          pip.position.y = l1;
+          mcp.add(pip);
+          pip.add(createMechanicalPhalanx(w * 0.90, l2, d * 0.92));
+
+          const dip = new THREE.Group();
+          dip.position.y = l2;
+          pip.add(dip);
+          dip.add(createMechanicalPhalanx(w * 0.80, l3, d * 0.85));
+
+          const anchor = new THREE.Object3D();
+          anchor.position.set(0, l1 * 0.62, d * 0.62);
+          mcp.add(anchor);
+
+          return { key, root, mcp, pip, dip, anchor };
+        }
+
+        const fingers = {
+          index:  buildFinger({ key: 'index',  x: -0.30, y: 2.13, z: 0, splayZ:  0.04, w: 0.145, l1: 0.42, l2: 0.28, l3: 0.22, d: 0.13 }),
+          middle: buildFinger({ key: 'middle', x: -0.10, y: 2.15, z: 0, splayZ:  0.00, w: 0.150, l1: 0.47, l2: 0.31, l3: 0.24, d: 0.135 }),
+          ring:   buildFinger({ key: 'ring',   x:  0.10, y: 2.13, z: 0, splayZ: -0.02, w: 0.145, l1: 0.43, l2: 0.29, l3: 0.22, d: 0.13 }),
+          pinky:  buildFinger({ key: 'pinky',  x:  0.30, y: 2.08, z: 0, splayZ: -0.06, w: 0.125, l1: 0.34, l2: 0.23, l3: 0.19, d: 0.115 })
+        };
+
+        // Pollice opponibile
+        const thumbRoot = new THREE.Group();
+        thumbRoot.position.set(-0.45, 1.56, 0.08);
+        thumbRoot.rotation.set(0.18, 0.62, 0.72);
+        handRoot.add(thumbRoot);
+
+        const thumbCmc = new THREE.Group();
+        thumbRoot.add(thumbCmc);
+        thumbCmc.add(createMechanicalPhalanx(0.16, 0.30, 0.15));
+
+        const thumbMcp = new THREE.Group();
+        thumbMcp.position.y = 0.30;
+        thumbCmc.add(thumbMcp);
+        thumbMcp.add(createMechanicalPhalanx(0.145, 0.26, 0.14));
+
+        const thumbIp = new THREE.Group();
+        thumbIp.position.y = 0.26;
+        thumbMcp.add(thumbIp);
+        thumbIp.add(createMechanicalPhalanx(0.13, 0.22, 0.125));
+
+        const thumbAnchor = new THREE.Object3D();
+        thumbAnchor.position.set(0, 0.18, 0.11);
+        thumbCmc.add(thumbAnchor);
+
+        // 5 Micro-servi blu sull'avambraccio con squadrette bianche rotanti
+        const servoSlots = [
+          { key: 'thumb',  x: -0.42, y: 0.44, target: thumbAnchor },
+          { key: 'index',  x: -0.21, y: 0.90, target: fingers.index.anchor },
+          { key: 'middle', x:  0.00, y: 0.44, target: fingers.middle.anchor },
+          { key: 'ring',   x:  0.21, y: 0.90, target: fingers.ring.anchor },
+          { key: 'pinky',  x:  0.42, y: 0.44, target: fingers.pinky.anchor }
+        ];
+
+        const servos = {};
+        const tempA = new THREE.Vector3();
+        const tempB = new THREE.Vector3();
+
+        servoSlots.forEach(({ key, x, y, target }) => {
+          const box = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.30, 0.20), servoBody);
+          box.position.set(x, y, 0.10);
+          box.castShadow = true;
+          handRoot.add(box);
+
+          const hornPivot = new THREE.Group();
+          hornPivot.position.set(x, y + 0.08, 0.22);
+          handRoot.add(hornPivot);
+
+          const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.03, 16), jointPin);
+          hub.rotation.x = Math.PI / 2;
+          hornPivot.add(hub);
+
+          const horn = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.23, 0.025), servoHornMat);
+          horn.position.y = 0.095;
+          horn.castShadow = true;
+          hornPivot.add(horn);
+
+          const tip = new THREE.Object3D();
+          tip.position.set(0, 0.20, 0.015);
+          hornPivot.add(tip);
+
+          const geom = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+          const mat = new THREE.LineBasicMaterial({ color: fingerColors[key] });
+          const line = new THREE.Line(geom, mat);
+          scene.add(line);
+
+          servos[key] = { hornPivot, tip, target, line };
+        });
+
+        const deg = (d) => THREE.MathUtils.degToRad(d);
+
+        function updateTendons() {
+          handRoot.updateMatrixWorld(true);
+          Object.values(servos).forEach(({ tip, target, line }) => {
+            tip.getWorldPosition(tempA);
+            target.getWorldPosition(tempB);
+            const pos = line.geometry.attributes.position;
+            pos.setXYZ(0, tempA.x, tempA.y, tempA.z);
+            pos.setXYZ(1, tempB.x, tempB.y, tempB.z);
+            pos.needsUpdate = true;
+          });
+        }
+
+        applyPose3D = () => {
+          const applyFinger = (f, angle) => {
+            const t = clamp(angle / 180, 0, 1);
+            f.mcp.rotation.x = deg(t * 88);
+            f.pip.rotation.x = deg(t * 98);
+            f.dip.rotation.x = deg(t * 72);
+          };
+
+          applyFinger(fingers.index,  state.index);
+          applyFinger(fingers.middle, state.middle);
+          applyFinger(fingers.ring,   state.ring);
+          applyFinger(fingers.pinky,  state.pinky);
+
+          const tt = clamp(state.thumb / 180, 0, 1);
+          thumbCmc.rotation.x = deg(tt * 38);
+          thumbCmc.rotation.z = deg(-tt * 30);
+          thumbMcp.rotation.x = deg(tt * 55);
+          thumbIp.rotation.x  = deg(tt * 75);
+
+          Object.keys(servos).forEach((k) => {
+            const t = clamp(state[k] / 180, 0, 1);
+            servos[k].hornPivot.rotation.z = deg(45 - t * 90);
+          });
+
+          updateTendons();
+        };
+
+        window.addEventListener('resize', () => {
+          camera.aspect = window.innerWidth / window.innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        applyPose3D();
+
+        function animate(now) {
+          requestAnimationFrame(animate);
+          if (activeTween) activeTween.update(now);
+          if (controls) controls.update();
+          renderer.render(scene, camera);
+        }
+        requestAnimationFrame(animate);
+      } catch (err) {
+        console.error('Errore inizializzazione 3D:', err);
+        showToast('Errore 3D: ' + err.message);
+        requestAnimationFrame(tweenTick);
+      }
+    });
+  </script>
 </body>
 </html>
